@@ -57,8 +57,9 @@ button:disabled{opacity:.5;cursor:not-allowed}
   <div class="footer">Dhanghara School | QR Mark Scanner</div>
 </div>
 
+
 <script>
-// This is the Web App URL made from the supplied Deployment ID.
+// Web App URL
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyaV-58W2X7aVBbHr5oP4ccV7rRHavOWJ60uPJulMKWxBRzxUHa8pRXuacRW2ui-8RZ/exec';
 
 let scanner = null;
@@ -73,26 +74,38 @@ function showMessage(text, type) {
 
 async function startCamera() {
   if (cameraRunning) return;
+
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('Camera API পাওয়া যাচ্ছে না। HTTPS URL ব্যবহার করুন।');
     }
+
     if (typeof Html5Qrcode === 'undefined') {
       throw new Error('QR Scanner library লোড হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।');
     }
 
     scanner = new Html5Qrcode('reader');
     const cameras = await Html5Qrcode.getCameras();
-    if (!cameras || cameras.length === 0) throw new Error('কোনো Camera পাওয়া যায়নি।');
 
-    const selectedCamera = cameras.find(camera => /usb|webcam/i.test(camera.label)) || cameras[0];
+    if (!cameras || cameras.length === 0) {
+      throw new Error('কোনো Camera পাওয়া যায়নি।');
+    }
+
+    const selectedCamera = cameras.find(
+      camera => /usb|webcam/i.test(camera.label)
+    ) || cameras[0];
 
     await scanner.start(
       selectedCamera.id,
-      {fps:10, qrbox:{width:250,height:250}},
+      {fps: 10, qrbox: {width: 250, height: 250}},
       async decodedText => {
         document.getElementById('qr').value = decodedText;
-        showMessage('QR Code সফলভাবে Scan হয়েছে। প্রয়োজন হলে QR Code Edit করুন।', 'success');
+
+        showMessage(
+          'QR Code সফলভাবে Scan হয়েছে। প্রয়োজন হলে QR Code Edit করুন।',
+          'success'
+        );
+
         await stopCamera();
         document.getElementById('mark').focus();
       }
@@ -101,9 +114,12 @@ async function startCamera() {
     cameraRunning = true;
     document.getElementById('startBtn').disabled = true;
     document.getElementById('stopBtn').disabled = false;
+
     showMessage('Camera চালু হয়েছে। QR Code দেখান।', 'success');
+
   } catch (error) {
     showMessage('Camera Error: ' + error.message, 'error');
+
     cameraRunning = false;
     document.getElementById('startBtn').disabled = false;
     document.getElementById('stopBtn').disabled = true;
@@ -112,8 +128,13 @@ async function startCamera() {
 
 async function stopCamera() {
   if (scanner && cameraRunning) {
-    try { await scanner.stop(); } catch (error) { console.log(error); }
+    try {
+      await scanner.stop();
+    } catch (error) {
+      console.log(error);
+    }
   }
+
   cameraRunning = false;
   document.getElementById('startBtn').disabled = false;
   document.getElementById('stopBtn').disabled = true;
@@ -124,26 +145,47 @@ async function scanImage(event) {
   if (!file) return;
 
   try {
-    if (cameraRunning) await stopCamera();
+    if (cameraRunning) {
+      await stopCamera();
+    }
+
     if (scanner) {
-      try { await scanner.clear(); } catch (error) {}
+      try {
+        await scanner.clear();
+      } catch (error) {}
+
       scanner = null;
     }
 
     scanner = new Html5Qrcode('reader');
+
     showMessage('ছবি থেকে QR Code খোঁজা হচ্ছে...', 'info');
+
     const decodedText = await scanner.scanFile(file, true);
+
     document.getElementById('qr').value = decodedText;
+
     showMessage('ছবি থেকে QR Code সফলভাবে Scan হয়েছে।', 'success');
+
     await scanner.clear();
     scanner = null;
+
     document.getElementById('mark').focus();
+
   } catch (error) {
-    showMessage('ছবিতে QR Code পাওয়া যায়নি। পরিষ্কার ছবি ব্যবহার করুন।', 'error');
+    showMessage(
+      'ছবিতে QR Code পাওয়া যায়নি। পরিষ্কার ছবি ব্যবহার করুন।',
+      'error'
+    );
+
     if (scanner) {
-      try { await scanner.clear(); } catch (e) {}
+      try {
+        await scanner.clear();
+      } catch (e) {}
+
       scanner = null;
     }
+
   } finally {
     event.target.value = '';
   }
@@ -152,40 +194,67 @@ async function scanImage(event) {
 async function saveData() {
   if (saving) return;
 
-  const qr = document.getElementById('qr').value.trim();
-  const mark = document.getElementById('mark').value.trim();
+  const qrInput = document.getElementById('qr');
+  const markInput = document.getElementById('mark');
+
+  const qr = qrInput.value.trim();
+  const mark = markInput.value.trim();
 
   if (!qr) {
     showMessage('প্রথমে QR Code Scan করুন অথবা লিখুন।', 'error');
+    qrInput.focus();
     return;
   }
+
   if (!mark) {
-    showMessage('Enter Mark in Number *(English) ঘরে নম্বর লিখুন।', 'error');
-    document.getElementById('mark').focus();
+    showMessage(
+      'Enter Mark in Number *(English) ঘরে নম্বর লিখুন।',
+      'error'
+    );
+
+    markInput.focus();
     return;
   }
 
   saving = true;
+
   const btn = document.getElementById('saveBtn');
+
   btn.disabled = true;
   btn.textContent = 'Sending...';
 
   try {
-    // no-cors makes the response unreadable to this GitHub Pages page.
-    // Therefore this message deliberately does NOT claim the row was saved.
+    // Send data to Google Apps Script
     await fetch(SCRIPT_URL, {
       method: 'POST',
       mode: 'no-cors',
-      headers: {'Content-Type':'text/plain;charset=UTF-8'},
-      body: JSON.stringify({qrCode: qr, mark: mark})
+      headers: {
+        'Content-Type': 'text/plain;charset=UTF-8'
+      },
+      body: JSON.stringify({
+        qrCode: qr,
+        mark: mark
+      })
     });
 
+    // Clear input fields after request is sent
+    qrInput.value = '';
+    markInput.value = '';
+
     showMessage(
-      'অনুরোধ পাঠানো হয়েছে। সংরক্ষণ নিশ্চিত করতে Google Sheet-এর নতুন Row এবং Apps Script → Executions পরীক্ষা করুন। যাচাই না হওয়া পর্যন্ত তথ্য ইনপুটে রাখা হয়েছে।',
-      'info'
+      'অনুরোধ পাঠানো হয়েছে এবং Input Field Clear হয়েছে। Google Sheet-এ নতুন Row যাচাই করুন।',
+      'success'
     );
+
+    // Prepare for next student
+    qrInput.focus();
+
   } catch (error) {
-    showMessage('Request Error: ' + error.message, 'error');
+    showMessage(
+      'Request Error: ' + error.message + '। তথ্য Input Field-এ রাখা হয়েছে।',
+      'error'
+    );
+
   } finally {
     saving = false;
     btn.disabled = false;
@@ -193,5 +262,6 @@ async function saveData() {
   }
 }
 </script>
+
 </body>
 </html>
