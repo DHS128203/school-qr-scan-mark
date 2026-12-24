@@ -1,0 +1,1 @@
+# school-qr-scan-mark
