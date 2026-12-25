@@ -11,7 +11,7 @@ body{margin:0;padding:18px;background:#f1f5f9;font-family:Arial,sans-serif;color
 .container{max-width:550px;margin:auto;padding:22px;background:#fff;border-radius:15px;box-shadow:0 4px 20px #0001}
 h2{text-align:center;color:#166534}
 .subtitle{text-align:center;color:#64748b;font-size:14px}
-#reader{width:100%;margin:18px auto;overflow:hidden}
+#reader{width:calc(100% - 50px);max-width:500px;margin:18px auto;overflow:hidden}
 label{display:block;margin:14px 0 6px;font-weight:bold}
 input{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px}
 .buttons{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
@@ -62,7 +62,6 @@ let scanner = null;
 let cameraRunning = false;
 let saving = false;
 let qrPending = false;
-let lastSavedQr = '';
 let imageScanBusy = false;
 
 const qrInput = document.getElementById('qr');
@@ -101,16 +100,15 @@ async function startCamera() {
       {
         fps: 15,
         qrbox: function(viewWidth, viewHeight) {
-          const side = Math.max(180, Math.min(240, Math.floor(Math.min(viewWidth, viewHeight) * 0.72)));
+          const side = Math.max(130, Math.min(190, Math.floor(Math.min(viewWidth, viewHeight) * 0.72)));
           return {width: side, height: side};
         },
         aspectRatio: 1.0,
         disableFlip: true
       },
       function(decodedText) {
-        // Accept only one student at a time. Camera keeps scanning in the background.
+        // One pending record at a time; the same QR may be scanned again after Save.
         if (qrPending || saving || imageScanBusy) return;
-        if (decodedText === lastSavedQr) return;
 
         qrPending = true;
         qrInput.value = decodedText;
@@ -148,7 +146,8 @@ async function stopCamera() {
   document.getElementById('startBtn').disabled = false;
   document.getElementById('stopBtn').disabled = true;
   setCameraStatus('Camera বন্ধ');
-} 
+}
+
 async function scanImage(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -157,6 +156,7 @@ async function scanImage(event) {
     event.target.value = '';
     return;
   }
+
   imageScanBusy = true;
   const wasCameraRunning = cameraRunning;
   try {
@@ -165,6 +165,7 @@ async function scanImage(event) {
       try { await scanner.clear(); } catch (error) {}
       scanner = null;
     }
+
     const imageScanner = new Html5Qrcode('reader', {
       formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
       verbose: false
@@ -183,11 +184,14 @@ async function scanImage(event) {
     event.target.value = '';
     imageScanBusy = false;
     if (wasCameraRunning) await startCamera();
-  } }
+  }
+}
+
 async function saveData() {
   if (saving) return;
   const qr = qrInput.value.trim();
   const mark = markInput.value.trim();
+
   if (!qr) {
     showMessage('প্রথমে QR Code Scan করুন অথবা লিখুন।', 'error');
     qrInput.focus();
@@ -198,10 +202,12 @@ async function saveData() {
     markInput.focus();
     return;
   }
+
   saving = true;
   const btn = document.getElementById('saveBtn');
   btn.disabled = true;
   btn.textContent = 'Saving...';
+
   try {
     // no-cors cannot expose the server's actual success/error response to GitHub Pages.
     // Clear only after the browser completes sending the request; verify the Sheet during testing.
@@ -211,11 +217,11 @@ async function saveData() {
       headers: {'Content-Type': 'text/plain;charset=UTF-8'},
       body: JSON.stringify({qrCode: qr, mark: mark})
     });
-    lastSavedQr = qr;
+
     qrPending = false;
     qrInput.value = '';
     markInput.value = '';
-    showMessage('অনুরোধ পাঠানো হয়েছে। Google Sheet-এ Row যাচাই করুন। Camera চালু থাকলে পরবর্তী QR Code Scan করুন।', 'info');
+    showMessage('অনুরোধ পাঠানো হয়েছে। একই QR Code আবারও ব্যবহার করা যাবে; প্রতিবার Save করলে নতুন Row যোগ হবে। Google Sheet-এ Row যাচাই করুন।', 'info');
     if (cameraRunning) setCameraStatus('● Camera চালু আছে — পরবর্তী QR-এর অপেক্ষায়');
     qrInput.focus();
   } catch (error) {
@@ -224,4 +230,8 @@ async function saveData() {
     saving = false;
     btn.disabled = false;
     btn.textContent = '💾 Save Data';
-  } } </script> </body> </html>
+  }
+}
+</script>
+</body>
+</html>
