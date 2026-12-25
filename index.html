@@ -27,23 +27,22 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .error{display:block;background:#fee2e2;color:#991b1b}
 .info{display:block;background:#dbeafe;color:#1e40af}
 .footer{text-align:center;color:#64748b;font-size:12px;margin-top:18px}
+.status{font-size:13px;text-align:center;color:#15803d;margin-top:8px}
 </style>
 </head>
 <body>
 <div class="container">
   <h2>📷 QR Code Scanner</h2>
   <p class="subtitle">School QR Code & Mark Entry System</p>
-
   <div id="reader"></div>
-
   <div class="buttons">
     <button class="start" id="startBtn" onclick="startCamera()">▶ Start Camera</button>
     <button class="stop" id="stopBtn" onclick="stopCamera()" disabled>■ Stop Camera</button>
   </div>
+  <div class="status" id="cameraStatus">Camera বন্ধ</div>
 
   <label for="qr">QR Code</label>
   <input type="text" id="qr" placeholder="Scan QR Code অথবা এখানে Edit করুন" autocomplete="off">
-
   <label for="mark">Enter Mark in Number *(English)</label>
   <input type="text" id="mark" inputmode="decimal" placeholder="Enter mark using English numbers" autocomplete="off">
 
@@ -51,217 +50,178 @@ button:disabled{opacity:.5;cursor:not-allowed}
     <label class="file-label" for="imageFile">📁 Scan QR from Image</label>
     <input type="file" id="imageFile" accept="image/*" onchange="scanImage(event)">
   </div>
-
   <button class="save" id="saveBtn" onclick="saveData()">💾 Save Data</button>
   <div id="msg" class="msg"></div>
   <div class="footer">Dhanghara School | QR Mark Scanner</div>
 </div>
 
-
 <script>
-// Web App URL
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyaV-58W2X7aVBbHr5oP4ccV7rRHavOWJ60uPJulMKWxBRzxUHa8pRXuacRW2ui-8RZ/exec';
 
 let scanner = null;
 let cameraRunning = false;
 let saving = false;
+let qrPending = false;
+let lastSavedQr = '';
+let imageScanBusy = false;
+
+const qrInput = document.getElementById('qr');
+const markInput = document.getElementById('mark');
 
 function showMessage(text, type) {
   const box = document.getElementById('msg');
   box.textContent = text;
   box.className = 'msg ' + type;
 }
+function setCameraStatus(text) {
+  document.getElementById('cameraStatus').textContent = text;
+}
 
 async function startCamera() {
-  if (cameraRunning) return;
-
+  if (cameraRunning || imageScanBusy) return;
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error('Camera API পাওয়া যাচ্ছে না। HTTPS URL ব্যবহার করুন।');
     }
-
     if (typeof Html5Qrcode === 'undefined') {
       throw new Error('QR Scanner library লোড হয়নি। ইন্টারনেট সংযোগ পরীক্ষা করুন।');
     }
 
-    scanner = new Html5Qrcode('reader');
+    scanner = new Html5Qrcode('reader', {
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      verbose: false
+    });
     const cameras = await Html5Qrcode.getCameras();
+    if (!cameras || !cameras.length) throw new Error('কোনো Camera পাওয়া যায়নি।');
 
-    if (!cameras || cameras.length === 0) {
-      throw new Error('কোনো Camera পাওয়া যায়নি।');
-    }
-
-    const selectedCamera = cameras.find(
-      camera => /usb|webcam/i.test(camera.label)
-    ) || cameras[0];
+    const selectedCamera = cameras.find(camera => /usb|webcam/i.test(camera.label)) || cameras[0];
 
     await scanner.start(
       selectedCamera.id,
-      {fps: 10, qrbox: {width: 250, height: 250}},
-      async decodedText => {
-        document.getElementById('qr').value = decodedText;
+      {
+        fps: 15,
+        qrbox: function(viewWidth, viewHeight) {
+          const side = Math.max(180, Math.min(240, Math.floor(Math.min(viewWidth, viewHeight) * 0.72)));
+          return {width: side, height: side};
+        },
+        aspectRatio: 1.0,
+        disableFlip: true
+      },
+      function(decodedText) {
+        // Accept only one student at a time. Camera keeps scanning in the background.
+        if (qrPending || saving || imageScanBusy) return;
+        if (decodedText === lastSavedQr) return;
 
-        showMessage(
-          'QR Code সফলভাবে Scan হয়েছে। প্রয়োজন হলে QR Code Edit করুন।',
-          'success'
-        );
-
-        await stopCamera();
-        document.getElementById('mark').focus();
+        qrPending = true;
+        qrInput.value = decodedText;
+        markInput.value = '';
+        showMessage('QR Code স্ক্যান হয়েছে। Mark লিখে Save করুন। পরবর্তী QR-এর জন্য Save সম্পন্ন হওয়া পর্যন্ত অপেক্ষা করুন।', 'success');
+        markInput.focus();
+      },
+      function() {
+        // No QR in a frame is normal; keep scanning.
       }
     );
 
     cameraRunning = true;
     document.getElementById('startBtn').disabled = true;
     document.getElementById('stopBtn').disabled = false;
-
+    setCameraStatus('● Camera চালু আছে — Continuous Scan');
     showMessage('Camera চালু হয়েছে। QR Code দেখান।', 'success');
-
   } catch (error) {
-    showMessage('Camera Error: ' + error.message, 'error');
-
     cameraRunning = false;
+    scanner = null;
     document.getElementById('startBtn').disabled = false;
     document.getElementById('stopBtn').disabled = true;
+    setCameraStatus('Camera বন্ধ');
+    showMessage('Camera Error: ' + error.message, 'error');
   }
 }
 
 async function stopCamera() {
   if (scanner && cameraRunning) {
-    try {
-      await scanner.stop();
-    } catch (error) {
-      console.log(error);
-    }
+    try { await scanner.stop(); } catch (error) { console.log(error); }
+    try { await scanner.clear(); } catch (error) { console.log(error); }
   }
-
   cameraRunning = false;
+  scanner = null;
   document.getElementById('startBtn').disabled = false;
   document.getElementById('stopBtn').disabled = true;
-}
-
+  setCameraStatus('Camera বন্ধ');
+} 
 async function scanImage(event) {
   const file = event.target.files[0];
   if (!file) return;
-
+  if (qrPending || saving) {
+    showMessage('আগের QR Code-এর Mark Save করার পর ছবি Scan করুন।', 'error');
+    event.target.value = '';
+    return;
+  }
+  imageScanBusy = true;
+  const wasCameraRunning = cameraRunning;
   try {
-    if (cameraRunning) {
-      await stopCamera();
-    }
-
+    if (wasCameraRunning) await stopCamera();
     if (scanner) {
-      try {
-        await scanner.clear();
-      } catch (error) {}
-
+      try { await scanner.clear(); } catch (error) {}
       scanner = null;
     }
-
-    scanner = new Html5Qrcode('reader');
-
+    const imageScanner = new Html5Qrcode('reader', {
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+      verbose: false
+    });
     showMessage('ছবি থেকে QR Code খোঁজা হচ্ছে...', 'info');
-
-    const decodedText = await scanner.scanFile(file, true);
-
-    document.getElementById('qr').value = decodedText;
-
-    showMessage('ছবি থেকে QR Code সফলভাবে Scan হয়েছে।', 'success');
-
-    await scanner.clear();
-    scanner = null;
-
-    document.getElementById('mark').focus();
-
+    const decodedText = await imageScanner.scanFile(file, true);
+    qrInput.value = decodedText;
+    qrPending = true;
+    markInput.value = '';
+    showMessage('ছবি থেকে QR Code Scan হয়েছে। Mark লিখে Save করুন।', 'success');
+    await imageScanner.clear();
+    markInput.focus();
   } catch (error) {
-    showMessage(
-      'ছবিতে QR Code পাওয়া যায়নি। পরিষ্কার ছবি ব্যবহার করুন।',
-      'error'
-    );
-
-    if (scanner) {
-      try {
-        await scanner.clear();
-      } catch (e) {}
-
-      scanner = null;
-    }
-
+    showMessage('ছবিতে QR Code পাওয়া যায়নি। পরিষ্কার ছবি ব্যবহার করুন।', 'error');
   } finally {
     event.target.value = '';
-  }
-}
-
+    imageScanBusy = false;
+    if (wasCameraRunning) await startCamera();
+  } }
 async function saveData() {
   if (saving) return;
-
-  const qrInput = document.getElementById('qr');
-  const markInput = document.getElementById('mark');
-
   const qr = qrInput.value.trim();
   const mark = markInput.value.trim();
-
   if (!qr) {
     showMessage('প্রথমে QR Code Scan করুন অথবা লিখুন।', 'error');
     qrInput.focus();
     return;
   }
-
   if (!mark) {
-    showMessage(
-      'Enter Mark in Number *(English) ঘরে নম্বর লিখুন।',
-      'error'
-    );
-
+    showMessage('Enter Mark in Number *(English) ঘরে নম্বর লিখুন।', 'error');
     markInput.focus();
     return;
   }
-
   saving = true;
-
   const btn = document.getElementById('saveBtn');
-
   btn.disabled = true;
-  btn.textContent = 'Sending...';
-
+  btn.textContent = 'Saving...';
   try {
-    // Send data to Google Apps Script
+    // no-cors cannot expose the server's actual success/error response to GitHub Pages.
+    // Clear only after the browser completes sending the request; verify the Sheet during testing.
     await fetch(SCRIPT_URL, {
       method: 'POST',
       mode: 'no-cors',
-      headers: {
-        'Content-Type': 'text/plain;charset=UTF-8'
-      },
-      body: JSON.stringify({
-        qrCode: qr,
-        mark: mark
-      })
+      headers: {'Content-Type': 'text/plain;charset=UTF-8'},
+      body: JSON.stringify({qrCode: qr, mark: mark})
     });
-
-    // Clear input fields after request is sent
+    lastSavedQr = qr;
+    qrPending = false;
     qrInput.value = '';
     markInput.value = '';
-
-    showMessage(
-      'অনুরোধ পাঠানো হয়েছে এবং Input Field Clear হয়েছে। Google Sheet-এ নতুন Row যাচাই করুন।',
-      'success'
-    );
-
-    // Prepare for next student
+    showMessage('অনুরোধ পাঠানো হয়েছে। Google Sheet-এ Row যাচাই করুন। Camera চালু থাকলে পরবর্তী QR Code Scan করুন।', 'info');
+    if (cameraRunning) setCameraStatus('● Camera চালু আছে — পরবর্তী QR-এর অপেক্ষায়');
     qrInput.focus();
-
   } catch (error) {
-    showMessage(
-      'Request Error: ' + error.message + '। তথ্য Input Field-এ রাখা হয়েছে।',
-      'error'
-    );
-
+    showMessage('Request Error: ' + error.message + '। তথ্য Input-এ রাখা হয়েছে।', 'error');
   } finally {
     saving = false;
     btn.disabled = false;
     btn.textContent = '💾 Save Data';
-  }
-}
-</script>
-
-</body>
-</html>
+  } } </script> </body> </html>
